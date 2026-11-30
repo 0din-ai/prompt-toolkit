@@ -136,6 +136,7 @@ import (
 func main() {
     // WithModelDir loads from SUSFACTOR_MODEL_DIR; fully offline at inference time.
     clf, err := susfactor.NewClassifier(
+        context.Background(),
         susfactor.WithModelDir(os.Getenv("SUSFACTOR_MODEL_DIR")),
     )
     if err != nil {
@@ -190,6 +191,7 @@ Let the SDK's `WithModelCache` download on first startup. The model persists in 
 ```go
 cache := susfactor.NewModelCache("")  // uses SIGNATURE_SDK_MODEL_CACHE or ~/.cache/...
 clf, err := susfactor.NewClassifier(
+    context.Background(),
     susfactor.WithModelCache(cache, susfactor.WithHFToken(os.Getenv("HF_TOKEN"))),
 )
 ```
@@ -217,18 +219,26 @@ In Docker, always set `ORT_LIB_PATH` explicitly to avoid relying on platform def
 
 The `susfactor-check` binary runs all 15 golden parity vectors and exits 0 on pass:
 
-```bash
-# Build the validation binary alongside your service
+Add the validation binary to the builder stage, next to the service build:
+
+```dockerfile
+# Builder stage: build the validation binary alongside your service
 RUN CGO_ENABLED=1 CGO_LDFLAGS="-L/usr/local/lib" \
     go build -o /usr/local/bin/susfactor-check \
     github.com/0din-ai/prompt-toolkit/packages/go/cmd/susfactor-check
 
-# Run inside the container to confirm everything works
+# Runtime stage: copy it in, as packages/go/Dockerfile.example does
+COPY --from=builder /usr/local/bin/susfactor-check /usr/local/bin/susfactor-check
+```
+
+Then run it inside the container. `--entrypoint` overrides the image's `my-service` entrypoint so the checker actually runs:
+
+```bash
 docker run --rm \
+  --entrypoint /usr/local/bin/susfactor-check \
   -e SUSFACTOR_MODEL_DIR=/model/susfactor \
   -e ORT_LIB_PATH=/usr/local/lib/libonnxruntime.so \
-  my-service:latest \
-  /usr/local/bin/susfactor-check
+  my-service:latest
 ```
 
 Expected output:
