@@ -68,6 +68,12 @@ RUN curl -fsSL \
     "https://github.com/daulet/tokenizers/releases/download/v${TOKENIZERS_VERSION}/libtokenizers.linux-amd64.tar.gz" \
     | tar -xz -C /usr/local/lib/
 
+# Golden vectors for susfactor-check, pinned to the v0.9.9 tag and verified by SHA-256
+ARG VECTORS_URL=https://raw.githubusercontent.com/0din-ai/prompt-toolkit/v0.9.9/spec/test-vectors/susfactor_vectors.json
+ARG VECTORS_SHA256=da477b883b6685933ce78732b9dac7adb627dbef80dd39f77f1667ef1ff2d8b5
+RUN curl -fsSL -o /usr/local/share/susfactor_vectors.json "${VECTORS_URL}" && \
+    echo "${VECTORS_SHA256}  /usr/local/share/susfactor_vectors.json" | sha256sum -c -
+
 # Module dependencies first (layer cached independently of source changes)
 COPY go.mod go.sum ./
 RUN go mod download
@@ -97,6 +103,7 @@ RUN ldconfig
 # Service and validation binaries
 COPY --from=builder /usr/local/bin/my-service /usr/local/bin/my-service
 COPY --from=builder /usr/local/bin/susfactor-check /usr/local/bin/susfactor-check
+COPY --from=builder /usr/local/share/susfactor_vectors.json /usr/local/share/susfactor_vectors.json
 
 # SusFactor model — large layer last for optimal cache reuse
 # model.onnx ~1.4 GB + model.onnx_data ~0.7 GB + tokenizer files ~5 MB
@@ -105,6 +112,7 @@ COPY --from=model-fetcher /model /model/susfactor
 # Runtime configuration
 ENV ORT_LIB_PATH=/usr/local/lib/libonnxruntime.so
 ENV SUSFACTOR_MODEL_DIR=/model/susfactor
+ENV SUSFACTOR_VECTORS_PATH=/usr/local/share/susfactor_vectors.json
 
 # Verify classifier on each container start
 HEALTHCHECK --interval=60s --timeout=30s --start-period=10s --retries=1 \

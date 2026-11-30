@@ -35,6 +35,7 @@ const sidebars: SidebarsConfig = {
         'guides/performance',
         'guides/migration',
         'guides/ecosystem',
+        'guides/go-docker-integration',
       ],
     },
     {
