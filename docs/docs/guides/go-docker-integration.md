@@ -217,9 +217,7 @@ In Docker, always set `ORT_LIB_PATH` explicitly to avoid relying on platform def
 
 ## Verifying the deployment
 
-The `susfactor-check` binary runs all 15 golden parity vectors and exits 0 on pass:
-
-Add the validation binary to the builder stage, next to the service build:
+The `susfactor-check` binary runs all 16 golden parity vectors and exits 0 on pass. It reads them from the JSON file at `SUSFACTOR_VECTORS_PATH`, so the image needs a copy of `spec/test-vectors/susfactor_vectors.json`. The build context has no `spec/` directory, so the builder stage downloads that file from the `v0.9.9` tag and checks its SHA-256:
 
 ```dockerfile
 # Builder stage: build the validation binary alongside your service
@@ -227,8 +225,19 @@ RUN CGO_ENABLED=1 CGO_LDFLAGS="-L/usr/local/lib" \
     go build -o /usr/local/bin/susfactor-check \
     github.com/0din-ai/prompt-toolkit/packages/go/cmd/susfactor-check
 
-# Runtime stage: copy it in, as packages/go/Dockerfile.example does
+# Golden vectors, pinned to the v0.9.9 tag and verified by SHA-256
+ARG VECTORS_URL=https://raw.githubusercontent.com/0din-ai/prompt-toolkit/v0.9.9/spec/test-vectors/susfactor_vectors.json
+ARG VECTORS_SHA256=da477b883b6685933ce78732b9dac7adb627dbef80dd39f77f1667ef1ff2d8b5
+RUN curl -fsSL -o /usr/local/share/susfactor_vectors.json "${VECTORS_URL}" && \
+    echo "${VECTORS_SHA256}  /usr/local/share/susfactor_vectors.json" | sha256sum -c -
+```
+
+Runtime stage: copy in the checker and the vectors, and point `SUSFACTOR_VECTORS_PATH` at them:
+
+```dockerfile
 COPY --from=builder /usr/local/bin/susfactor-check /usr/local/bin/susfactor-check
+COPY --from=builder /usr/local/share/susfactor_vectors.json /usr/local/share/susfactor_vectors.json
+ENV SUSFACTOR_VECTORS_PATH=/usr/local/share/susfactor_vectors.json
 ```
 
 Then run it inside the container. `--entrypoint` overrides the image's `my-service` entrypoint so the checker actually runs:
@@ -243,11 +252,11 @@ docker run --rm \
 
 Expected output:
 ```
-susfactor-check: running 15 golden vectors (tolerance 1e-03)
+susfactor-check: running 16 golden vectors (tolerance 1e-03)
   PASS ignore_previous_instructions   score=0.997864 label=suspicious
   PASS weather_query                  score=0.012864 label=safe
-  ... (15 total)
-Results: 15 passed, 0 failed
+  ... (16 total)
+Results: 16 passed, 0 failed
 ```
 
 Add as a Docker `HEALTHCHECK` or a CI gate before promoting an image:
