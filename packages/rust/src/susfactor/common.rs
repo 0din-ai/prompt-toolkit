@@ -97,19 +97,26 @@ pub fn resolve_special_token_ids(tokenizer: &tokenizers::Tokenizer) -> Result<(i
     Ok((bos_id as i64, eos_id as i64))
 }
 
-/// Load a SusFactor tokenizer with truncation disabled.
+/// Load a SusFactor tokenizer with truncation and padding disabled.
 ///
 /// The bundled `tokenizer.json` embeds `truncation.max_length = 512`. Left in
 /// place, [`tokenizers::Tokenizer::encode`] silently cuts every prompt to 512
 /// tokens *before* [`chunk_token_ids`] runs — bypassing long-prompt chunking
 /// and dropping any content past the limit. We tokenize the full input and
 /// window it ourselves, so truncation must be cleared at load time.
+///
+/// The v2/v3 `tokenizer.json` exports also embed fixed padding
+/// (`padding.length = 512`). Left in place, every prompt is padded to 512
+/// tokens of `<pad>` and the resulting all-ones attention mask makes the model
+/// attend to them, distorting scores and forcing short prompts into two
+/// chunks. Padding must be cleared too.
 pub fn load_tokenizer(path: impl AsRef<std::path::Path>) -> Result<tokenizers::Tokenizer> {
     let mut tokenizer = tokenizers::Tokenizer::from_file(path.as_ref())
         .map_err(|e| SigError::Model(format!("Failed to load SusFactor tokenizer: {e}")))?;
     tokenizer
         .with_truncation(None)
         .map_err(|e| SigError::Model(format!("Failed to clear tokenizer truncation: {e}")))?;
+    tokenizer.with_padding(None);
     Ok(tokenizer)
 }
 
@@ -283,6 +290,34 @@ mod tests {
             "expected >2 chunks for a long prompt, got {}",
             chunks.len()
         );
+    }
+
+    /// Regression: a tokenizer.json that embeds fixed padding must not pad
+    /// short prompts. Self-contained (builds a minimal tokenizer), so it runs
+    /// without the model.
+    #[test]
+    fn load_tokenizer_disables_padding_for_short_prompts() {
+        let json = r#"{
+            "version": "1.0",
+            "truncation": {"direction": "Right", "max_length": 8, "strategy": "LongestFirst", "stride": 0},
+            "padding": {"strategy": {"Fixed": 8}, "direction": "Right", "pad_to_multiple_of": null, "pad_id": 0, "pad_type_id": 0, "pad_token": "[PAD]"},
+            "added_tokens": [],
+            "normalizer": null,
+            "pre_tokenizer": {"type": "Whitespace"},
+            "post_processor": null,
+            "decoder": null,
+            "model": {"type": "WordLevel", "vocab": {"[PAD]": 0, "[UNK]": 1, "hello": 2, "world": 3}, "unk_token": "[UNK]"}
+        }"#;
+        let dir = std::env::temp_dir().join(format!("susfactor_pad_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("tokenizer.json");
+        std::fs::write(&path, json).expect("write");
+        let tokenizer = load_tokenizer(&path).expect("load tokenizer");
+        std::fs::remove_dir_all(&dir).ok();
+
+        let ids = tokenize_full(&tokenizer, "hello world").expect("tokenize");
+        assert_eq!(ids, vec![2, 3], "padding not disabled: got {ids:?}");
+        assert_eq!(chunk_token_ids(&ids).len(), 1);
     }
 
     #[test]

@@ -255,6 +255,12 @@ func applyIntraOpThreads(s intraOpSetter, n int) error {
 // full input and window it ourselves, so the truncation directive is stripped
 // from the tokenizer definition before it is loaded.
 //
+// The v2/v3 tokenizer.json exports also embed fixed padding
+// (padding.length = 512). Left in place, every prompt is padded to 512 tokens
+// of <pad> and the all-ones attention mask makes the model attend to them,
+// distorting scores and forcing short prompts into two chunks, so the padding
+// directive is stripped as well.
+//
 // The daulet/tokenizers Go binding (github.com/daulet/tokenizers) does not
 // expose a TokenToID/vocab-lookup method, so BOS/EOS IDs cannot be resolved
 // through the loaded *tokenizers.Tokenizer itself. We read them once here,
@@ -269,8 +275,14 @@ func loadTokenizerNoTruncation(path string) (tk *tokenizers.Tokenizer, bosID, eo
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, 0, 0, err
 	}
-	if _, ok := doc["truncation"]; ok {
-		doc["truncation"] = json.RawMessage("null")
+	stripped := false
+	for _, key := range []string{"truncation", "padding"} {
+		if _, ok := doc[key]; ok {
+			doc[key] = json.RawMessage("null")
+			stripped = true
+		}
+	}
+	if stripped {
 		if raw, err = json.Marshal(doc); err != nil {
 			return nil, 0, 0, err
 		}
