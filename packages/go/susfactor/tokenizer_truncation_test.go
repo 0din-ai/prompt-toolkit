@@ -31,3 +31,39 @@ func TestLoadTokenizerDisablesTruncation(t *testing.T) {
 		t.Fatalf("truncation not disabled: got %d tokens (<= %d)", len(ids), MaxContentTokens)
 	}
 }
+
+// TestLoadTokenizerDisablesPadding is a regression for the v2/v3 tokenizer.json
+// exports that embed fixed padding (length 512). A short prompt must tokenize
+// to its real length, not 512 tokens of <pad>. Self-contained: builds a minimal
+// WordLevel tokenizer with the same truncation/padding directives.
+func TestLoadTokenizerDisablesPadding(t *testing.T) {
+	const doc = `{
+		"version": "1.0",
+		"truncation": {"direction": "Right", "max_length": 8, "strategy": "LongestFirst", "stride": 0},
+		"padding": {"strategy": {"Fixed": 8}, "direction": "Right", "pad_to_multiple_of": null, "pad_id": 0, "pad_type_id": 0, "pad_token": "[PAD]"},
+		"added_tokens": [
+			{"id": 0, "content": "[PAD]", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true},
+			{"id": 4, "content": "<s>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true},
+			{"id": 5, "content": "</s>", "single_word": false, "lstrip": false, "rstrip": false, "normalized": false, "special": true}
+		],
+		"normalizer": null,
+		"pre_tokenizer": {"type": "Whitespace"},
+		"post_processor": null,
+		"decoder": null,
+		"model": {"type": "WordLevel", "vocab": {"[PAD]": 0, "[UNK]": 1, "hello": 2, "world": 3, "<s>": 4, "</s>": 5}, "unk_token": "[UNK]"}
+	}`
+	path := filepath.Join(t.TempDir(), "tokenizer.json")
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tk, _, _, err := loadTokenizerNoTruncation(path)
+	if err != nil {
+		t.Fatalf("load tokenizer: %v", err)
+	}
+	defer tk.Close()
+
+	ids, _ := tk.Encode("hello world", false)
+	if len(ids) != 2 {
+		t.Fatalf("padding not disabled: got %d tokens %v, want 2", len(ids), ids)
+	}
+}
