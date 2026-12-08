@@ -556,9 +556,11 @@ mod tests {
             .join("susfactor-e5-large-onnx")
             .join("tokenizer.json");
 
+        // Production loads go through `common::load_tokenizer` (clears the
+        // embedded truncation/padding); the fixture must do the same or the
+        // v2/v3 padded tokenizer turns short prompts into two chunks.
         if cache_dir.exists() {
-            let tok =
-                tokenizers::Tokenizer::from_file(&cache_dir).expect("cached tokenizer must load");
+            let tok = common::load_tokenizer(&cache_dir).expect("cached tokenizer must load");
             return Arc::new(tok);
         }
 
@@ -580,14 +582,15 @@ mod tests {
             );
         });
 
-        // Write to cache so subsequent runs skip the download.
+        // Write to cache so subsequent runs skip the download; the tokenizer
+        // is then loaded from this path via `common::load_tokenizer`.
         if let Some(parent) = cache_dir.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            std::fs::create_dir_all(parent).expect("tokenizer cache dir must be creatable");
         }
-        let _ = std::fs::write(&cache_dir, &bytes);
+        std::fs::write(&cache_dir, &bytes).expect("tokenizer cache file must be writable");
 
-        let tok = tokenizers::Tokenizer::from_bytes(&bytes)
-            .expect("downloaded tokenizer bytes must parse");
+        let tok =
+            common::load_tokenizer(&cache_dir).expect("downloaded tokenizer bytes must parse");
         Arc::new(tok)
     }
 
